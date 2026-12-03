@@ -10,8 +10,10 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
-from inputs import LOCK_FILE, ROOT, Lock, read_lock
-from package import OUT, package_name, sha256
+from build_common.fetch import sha256_file
+
+from inputs import LOCK_FILE, ROOT, Lock, package_name, read_lock
+from package import OUT
 
 EARLY_MODULES = (
     "virtio_dma_buf.ko",
@@ -204,7 +206,7 @@ def main() -> None:
         if (tree / "metadata/inputs.json").read_bytes() != LOCK_FILE.read_bytes():
             raise ValueError("Package has a different source and module lock")
         actual = {
-            file.relative_to(tree).as_posix(): sha256(file)
+            file.relative_to(tree).as_posix(): sha256_file(file)
             for file in tree.rglob("*")
             if file.is_file() and file != tree / "manifest.json"
         }

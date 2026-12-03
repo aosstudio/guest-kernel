@@ -2,25 +2,17 @@
 
 import argparse
 from gzip import GzipFile
-from hashlib import file_digest
 import json
 from pathlib import Path
 from shutil import copyfile, copytree
 import tarfile
 from tempfile import TemporaryDirectory
 
-from inputs import LOCK_FILE, ROOT, Lock, read_lock
+from build_common.fetch import sha256_file
+
+from inputs import LOCK_FILE, ROOT, Lock, package_name, read_lock
 
 OUT = ROOT / "out"
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
-
-
-def package_name(lock: Lock) -> str:
-    return f"aosstudio-guest-kernel-{lock['version']}-{lock['target']}.tar.gz"
 
 
 def tar_metadata(item: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -80,11 +72,16 @@ def package(build: Path, lock: Lock) -> Path:
         copyfile(
             build / "source/virtio-media/LICENSE", licenses / "virtio-media-LICENSE"
         )
+        for name in ("COPYRIGHT", "LICENSE-APACHE", "LICENSE-MIT"):
+            copyfile(
+                build / f"rust-src-{lock['rust_version']}" / name,
+                licenses / f"Rust-{name}",
+            )
         copyfile(ROOT / "LICENSE", licenses / "AOSStudio-LICENSE")
         record = {
             "kernel_release": release,
             "files": {
-                path.relative_to(tree).as_posix(): sha256(path)
+                path.relative_to(tree).as_posix(): sha256_file(path)
                 for path in sorted(tree.rglob("*"))
                 if path.is_file()
             },

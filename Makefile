@@ -1,15 +1,18 @@
 PYTHON ?= python3
 BUILD_JOBS ?= 8
+BUILD_COMMON_PYTHON := $(abspath build-common/python)
 export PYTHON BUILD_JOBS
+export PYTHONPATH := $(BUILD_COMMON_PYTHON)$(if $(PYTHONPATH),:$(PYTHONPATH))
+export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: check fetch build verify
+.PHONY: check fetch build verify package-name
 
-check:
-	shellcheck scripts/*.sh
+check: check-scripts
 	shellcheck -s sh tests/init
-	$(PYTHON) -m ruff format --check scripts
-	$(PYTHON) -m ruff check scripts
-	$(PYTHON) -m mypy --strict scripts
+	$(PYTHON) -m json.tool locks/inputs.json >/dev/null
+
+package-name:
+	@$(PYTHON) scripts/inputs.py --package-name
 
 fetch build verify: | out
 
@@ -24,3 +27,6 @@ build:
 
 verify:
 	flock --shared out/build.lock $(PYTHON) scripts/verify.py
+
+check-scripts: export MYPYPATH := $(BUILD_COMMON_PYTHON)$(if $(MYPYPATH),:$(MYPYPATH))
+include build-common/mk/check.mk
