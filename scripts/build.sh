@@ -3,6 +3,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
+umask 022
 build=$(mktemp -d "$root/out/build.XXXXXXXX")
 printf 'Work directory: %s\n' "$build"
 python=${PYTHON:-python3}
@@ -10,11 +11,19 @@ jobs=${BUILD_JOBS:-8}
 mkdir -p "$build/tmp" "$build/kernel"
 export TMPDIR="$build/tmp" LC_ALL=C TZ=UTC
 export KBUILD_BUILD_USER=aosstudio KBUILD_BUILD_HOST=builder
-export KBUILD_BUILD_TIMESTAMP='2026-11-21 23:59:59 UTC'
+SOURCE_DATE_EPOCH=$("$python" scripts/inputs.py --source-epoch)
+KBUILD_BUILD_TIMESTAMP=$(date --utc --date="@$SOURCE_DATE_EPOCH" '+%F %T UTC')
+export SOURCE_DATE_EPOCH KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_VERSION=1
 export LIBCLANG_PATH=/usr/lib/llvm-21/lib
 
 "$python" scripts/inputs.py --stage "$build/source"
+rust_version=$("$python" scripts/inputs.py --rust-version)
+for archive in "rustc-$rust_version-x86_64-unknown-linux-gnu" \
+    "rust-std-$rust_version-x86_64-unknown-linux-gnu" "rust-src-$rust_version"; do
+    tar -xJf "$root/out/inputs/$archive.tar.xz" -C "$build"
+    bash "$build/$archive/install.sh" --prefix="$build/rust" --disable-ldconfig >/dev/null
+done
 source="$build/source/common"
 virtual="$build/source/virtual-device"
 out="$build/kernel"
@@ -22,16 +31,21 @@ patch --batch --forward --fuzz=0 -p1 -d "$source" \
     < patches/gendwarfksyms-skip-files-with-no-exports.patch
 
 kmake=(make --no-print-directory -C "$source" O="$out" ARCH=x86_64 LLVM=-21 LOCALVERSION=-aosstudio
-    RUSTC=/usr/bin/rustc BINDGEN=/usr/bin/bindgen)
+    "RUSTC=$build/rust/bin/rustc" "HOSTRUSTC=$build/rust/bin/rustc" BINDGEN=/usr/bin/bindgen
+    "KCFLAGS=-ffile-prefix-map=$build=/build" "KAFLAGS=-ffile-prefix-map=$build=/build"
+    "KRUSTFLAGS=--remap-path-prefix=$build=/build")
 "${kmake[@]}" rustavailable
 "${kmake[@]}" gki_defconfig
 "$source/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" \
     "$virtual/virtual_device_core.fragment" "$virtual/virtual_device.fragment"
+# Keep signature verification and omit the automatically generated key.
+"$source/scripts/config" --file "$out/.config" --set-str MODULE_SIG_KEY "" --disable MODULE_SIG_ALL
 "${kmake[@]}" olddefconfig
-for option in RUST=y DEBUG_INFO_BTF=y DEBUG_INFO_BTF_MODULES=y ANDROID_BINDER_IPC_RUST=m MODVERSIONS=y; do
+for option in RUST=y DEBUG_INFO_BTF=y DEBUG_INFO_BTF_MODULES=y ANDROID_BINDER_IPC_RUST=m MODVERSIONS=y MODULE_SIG=y 'MODULE_SIG_KEY=""'; do
     grep -Fx "CONFIG_$option" "$out/.config"
 done
 grep -Fx '# CONFIG_TLS is not set' "$out/.config"
+grep -Fx '# CONFIG_MODULE_SIG_ALL is not set' "$out/.config"
 
 "${kmake[@]}" -j "$jobs" bzImage modules
 

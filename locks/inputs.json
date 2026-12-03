@@ -2,6 +2,8 @@
   "version": "6.12.96",
   "target": "x86_64",
   "board_version": "6.12",
+  "source_epoch": 1795264493,
+  "rust_version": "1.93.1",
   "sources": {
     "common": {
       "url": "https://android.googlesource.com/kernel/common",
@@ -20,6 +22,23 @@
       "commit": "00277701203bdfb6c5255afcc0948d29fe3e0248",
       "tree": "e491da3c0f65d1ad476df1340ad780c1f169a25b",
       "license": "BSD-3-Clause OR GPL-2.0-only"
+    }
+  },
+  "tools": {
+    "rustc-1.93.1-x86_64-unknown-linux-gnu.tar.xz": {
+      "url": "https://static.rust-lang.org/dist/rustc-1.93.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "b9db2636f5a101c4cdaf46a26f8a0c8e4b5767ecdb02ae9c7ccc3ead577732bc",
+      "license": "MIT OR Apache-2.0 with bundled upstream notices"
+    },
+    "rust-std-1.93.1-x86_64-unknown-linux-gnu.tar.xz": {
+      "url": "https://static.rust-lang.org/dist/rust-std-1.93.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "82c4e41268f1741e4eb68796aeb6ca5042406ae858dd56144155c4ef8d87d8b6",
+      "license": "MIT OR Apache-2.0 with bundled upstream notices"
+    },
+    "rust-src-1.93.1.tar.xz": {
+      "url": "https://static.rust-lang.org/dist/rust-src-1.93.1.tar.xz",
+      "sha256": "7ade6b2ef03a3b7a614d54df6637a97d18144690bd49daab63bd4b22e0e6bac0",
+      "license": "MIT OR Apache-2.0 with bundled upstream notices"
     }
   },
   "modules": {

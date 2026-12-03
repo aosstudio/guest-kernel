@@ -9,6 +9,8 @@ import re
 import subprocess
 from typing import TypedDict, cast
 
+from build_common.fetch import fetch_verified
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_FILE = ROOT / "locks/inputs.json"
 CACHE = ROOT / "out/inputs"
@@ -29,16 +31,29 @@ class Source(TypedDict):
     license: str
 
 
+class Tool(TypedDict):
+    url: str
+    sha256: str
+    license: str
+
+
 class Lock(TypedDict):
     version: str
+    source_epoch: int
     target: str
     board_version: str
+    rust_version: str
     sources: dict[str, Source]
+    tools: dict[str, Tool]
     modules: dict[str, list[str]]
 
 
 def read_lock() -> Lock:
     return cast(Lock, json.loads(LOCK_FILE.read_bytes()))
+
+
+def package_name(lock: Lock) -> str:
+    return f"aosstudio-guest-kernel-{lock['version']}-{lock['target']}.tar.gz"
 
 
 def git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -126,12 +141,28 @@ def materialize(source_dir: Path, name: str, source: Source) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path)
+    parser.add_argument("--package-name", action="store_true")
+    parser.add_argument("--source-epoch", action="store_true")
+    parser.add_argument("--rust-version", action="store_true")
     args = parser.parse_args()
-    sources = read_lock()["sources"]
+    lock = read_lock()
+    if args.package_name:
+        print(package_name(lock))
+        return
+    if args.source_epoch:
+        print(lock["source_epoch"])
+        return
+    if args.rust_version:
+        print(lock["rust_version"])
+        return
+    sources = lock["sources"]
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for job in [
-            pool.submit(fetch_source, name, spec) for name, spec in sources.items()
-        ]:
+        jobs = [pool.submit(fetch_source, name, spec) for name, spec in sources.items()]
+        jobs.extend(
+            pool.submit(fetch_verified, CACHE / name, spec["url"], spec["sha256"])
+            for name, spec in lock["tools"].items()
+        )
+        for job in jobs:
             job.result()
     if args.stage:
         args.stage.mkdir(parents=True)
