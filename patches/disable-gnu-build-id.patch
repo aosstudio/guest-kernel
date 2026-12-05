@@ -1,0 +1,57 @@
+Subject: [PATCH] kbuild: Disable GNU Build IDs in guest binaries
+
+Disable GNU Build IDs at link time for vmlinux, modules, and the x86 and
+ARM64 vDSOs.
+
+Discussion: https://lore.kernel.org/lkml/20260202110631.978412-1-namjain@linux.microsoft.com/
+
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -1092,8 +1092,8 @@
+ KBUILD_CFLAGS   += $(KCFLAGS)
+ KBUILD_RUSTFLAGS += $(KRUSTFLAGS)
+ 
+-KBUILD_LDFLAGS_MODULE += --build-id=sha1
+-LDFLAGS_vmlinux += --build-id=sha1
++KBUILD_LDFLAGS_MODULE += --build-id=none
++LDFLAGS_vmlinux += --build-id=none
+ 
+ KBUILD_LDFLAGS	+= -z noexecstack
+ ifeq ($(CONFIG_LD_IS_BFD),y)
+diff --git a/arch/arm64/kernel/vdso/Makefile b/arch/arm64/kernel/vdso/Makefile
+--- a/arch/arm64/kernel/vdso/Makefile
++++ b/arch/arm64/kernel/vdso/Makefile
+@@ -22,7 +22,7 @@
+ # routines, as x86 does (see 6f121e548f83 ("x86, vdso: Reimplement vdso.so
+ # preparation in build-time C")).
+ ldflags-y := -shared -soname=linux-vdso.so.1 \
+-	     -Bsymbolic --build-id=sha1 -n $(btildflags-y)
++	     -Bsymbolic --build-id=none -n $(btildflags-y)
+ 
+ ifdef CONFIG_LD_ORPHAN_WARN
+   ldflags-y += --orphan-handling=$(CONFIG_LD_ORPHAN_WARN_LEVEL)
+diff --git a/arch/arm64/kernel/vdso32/Makefile b/arch/arm64/kernel/vdso32/Makefile
+--- a/arch/arm64/kernel/vdso32/Makefile
++++ b/arch/arm64/kernel/vdso32/Makefile
+@@ -98,7 +98,7 @@
+ # From arm vDSO Makefile
+ VDSO_LDFLAGS += -Bsymbolic --no-undefined -soname=linux-vdso.so.1
+ VDSO_LDFLAGS += -z max-page-size=4096 -z common-page-size=4096
+-VDSO_LDFLAGS += -shared --build-id=sha1
++VDSO_LDFLAGS += -shared --build-id=none
+ VDSO_LDFLAGS += --orphan-handling=$(CONFIG_LD_ORPHAN_WARN_LEVEL)
+ 
+ # Add user-supplied KCPPFLAGS_COMPAT as the last assignments
+diff --git a/arch/x86/entry/vdso/Makefile b/arch/x86/entry/vdso/Makefile
+--- a/arch/x86/entry/vdso/Makefile
++++ b/arch/x86/entry/vdso/Makefile
+@@ -154,7 +154,7 @@
+ 		       -T $(filter %.lds,$^) $(filter %.o,$^) && \
+ 		 sh $(src)/checkundef.sh '$(NM)' '$@'
+ 
+-VDSO_LDFLAGS = -shared --hash-style=both --build-id=sha1 \
++VDSO_LDFLAGS = -shared --hash-style=both --build-id=none \
+ 	$(call ld-option, --eh-frame-hdr) -Bsymbolic -z noexecstack
+ 
+ quiet_cmd_vdso_and_check = VDSO    $@

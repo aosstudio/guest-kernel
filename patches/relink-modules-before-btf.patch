@@ -1,0 +1,32 @@
+From: Petr Pavlu <petr.pavlu@suse.com>
+Subject: [PATCH] kbuild/btf: Remove broken module relinking exclusion
+
+Relink modules when the base vmlinux changes so BTF generation starts
+from the original objects. Backport the rule to the mixed-tree spelling
+used by the Android kernel.
+
+Upstream: https://github.com/torvalds/linux/commit/7abef41afad05be1a4b2a3303b9ecf62403463a1
+Discussion: https://lore.kernel.org/lkml/20260410131343.2519532-1-petr.pavlu@suse.com/
+
+diff --git a/scripts/Makefile.modfinal b/scripts/Makefile.modfinal
+--- a/scripts/Makefile.modfinal
++++ b/scripts/Makefile.modfinal
+@@ -54,17 +54,9 @@ quiet_cmd_btf_ko = BTF [M] $@
+ 		$(CONFIG_SHELL) $(srctree)/scripts/gen-btf.sh --btf_base $(mixed-build-prefix)vmlinux $@; \
+ 	fi;
+ 
+-# Same as newer-prereqs, but allows to exclude specified extra dependencies
+-newer_prereqs_except = $(filter-out $(PHONY) $(1),$?)
+-
+-# Same as if_changed, but allows to exclude specified extra dependencies
+-if_changed_except = $(if $(call newer_prereqs_except,$(2))$(cmd-check),      \
+-	$(cmd);                                                              \
+-	printf '%s\n' 'savedcmd_$@ := $(make-cmd)' > $(dot-target).cmd, @:)
+-
+ # Re-generate module BTFs if either module's .ko or vmlinux changed
+ %.ko: %.o %.mod.o $(extmod_prefix).module-common.o $(objtree)/scripts/module.lds $(and $(CONFIG_DEBUG_INFO_BTF_MODULES),$(KBUILD_BUILTIN),$(mixed-build-prefix)vmlinux) FORCE
+-	+$(call if_changed_except,ld_ko_o,$(mixed-build-prefix)vmlinux)
++	+$(call if_changed,ld_ko_o)
+ ifdef CONFIG_DEBUG_INFO_BTF_MODULES
+ 	+$(if $(newer-prereqs),$(call cmd,btf_ko))
+ endif

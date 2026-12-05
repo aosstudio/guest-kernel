@@ -30,6 +30,10 @@ virtual="$build/source/virtual-device"
 out="$build/kernel"
 patch --batch --forward --fuzz=0 -p1 -d "$source" \
     < patches/gendwarfksyms-skip-files-with-no-exports.patch
+patch --batch --forward --fuzz=0 -p1 -d "$source" \
+    < patches/disable-gnu-build-id.patch
+patch --batch --forward --fuzz=0 -p1 -d "$source" \
+    < patches/relink-modules-before-btf.patch
 if [[ $arch == arm64 ]]; then
     patch --batch --forward --fuzz=0 -p1 -d "$source" \
         < patches/arm64/gunyah-use-smccc-conduit.patch
