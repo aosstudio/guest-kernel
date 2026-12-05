@@ -187,5 +187,43 @@
       "vivid.ko",
       "vkms.ko"
     ]
+  },
+  "arm64_modules": {
+    "gki_modules": {
+      "add": [
+        "cctrng.ko",
+        "clk-gate_test.ko",
+        "clk-test.ko",
+        "clk_kunit_helpers.ko",
+        "exynos-hvm.ko",
+        "gzvm.ko",
+        "open-dice.ko",
+        "tls.ko"
+      ]
+    },
+    "goldfish_modules": {
+      "add": [
+        "ambakmi.ko",
+        "armmmci.ko",
+        "clk-vexpress-osc.ko",
+        "drm_dma_helper.ko",
+        "kfifo_buf.ko",
+        "pl111_drm.ko",
+        "psmouse.ko",
+        "scmi_iio.ko",
+        "vexpress-config.ko",
+        "vexpress-sysreg.ko",
+        "virtio_mmio.ko",
+        "virtual-cpufreq.ko"
+      ],
+      "remove": [
+        "test_meminit.ko"
+      ]
+    }
+  },
+  "arm64_busybox": {
+    "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
+    "sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c",
+    "license": "GPL-2.0-only with Debian package notices"
   }
 }

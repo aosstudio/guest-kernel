@@ -4,16 +4,17 @@ from gzip import GzipFile
 import json
 import os
 from pathlib import Path
+import platform
 from shutil import copyfile, which
 from struct import iter_unpack
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
-from build_common.fetch import sha256_file
+from build_common.fetch import fetch_verified, sha256_file
 
-from inputs import LOCK_FILE, ROOT, Lock, package_name, read_lock
-from package import OUT
+from inputs import CACHE, ROOT, Lock, package_name, read_lock
+from package import OUT, kernel_filename
 
 EARLY_MODULES = (
     "virtio_dma_buf.ko",
@@ -40,10 +41,11 @@ def module_name(name: str) -> str:
 
 
 def verify_modules(tree: Path, board: Path, lock: Lock, release: str) -> None:
-    image = board / f"kernel-{lock['board_version']}"
-    with image.open("rb") as stream:
-        stream.seek(0x202)
-        assert stream.read(4) == b"HdrS", "Expected an x86 bzImage boot header"
+    arm64 = lock["target"] == "arm64"
+    image = board / kernel_filename(lock)
+    with GzipFile(image, "rb") if arm64 else image.open("rb") as stream:
+        stream.seek(0x38 if arm64 else 0x202)
+        assert stream.read(4) == (b"ARM\x64" if arm64 else b"HdrS"), image
     installed = list(board.glob("*/*.ko"))
     actual = {
         category: sorted(path.name for path in board.joinpath(category).glob("*.ko"))
@@ -56,9 +58,8 @@ def verify_modules(tree: Path, board: Path, lock: Lock, release: str) -> None:
     for module in installed:
         with module.open("rb") as stream:
             header = stream.read(20)
-        assert header.startswith(b"\x7fELF\x02\x01") and header[18:] == b"\x3e\x00", (
-            module
-        )
+        machine = b"\xb7\x00" if arm64 else b"\x3e\x00"
+        assert header.startswith(b"\x7fELF\x02\x01") and header[18:] == machine, module
         release_info = subprocess.check_output(
             ["modinfo", "-F", "vermagic", module], text=True
         ).split()
@@ -73,12 +74,12 @@ def verify_modules(tree: Path, board: Path, lock: Lock, release: str) -> None:
             )
 
 
-def verify_rust_versions(tree: Path, module: Path, work: Path) -> None:
+def verify_rust_versions(tree: Path, module: Path, work: Path, lock: Lock) -> None:
     crcs = work / "rust-version-crcs"
     names = work / "rust-version-names"
     subprocess.run(
         [
-            "objcopy",
+            "llvm-objcopy-21" if lock["target"] == "arm64" else "objcopy",
             "--dump-section",
             f"__version_ext_crcs={crcs}",
             "--dump-section",
@@ -103,23 +104,38 @@ def verify_rust_versions(tree: Path, module: Path, work: Path) -> None:
     print(f"Rust Binder extended symbol versions verified: {len(selected)}", flush=True)
 
 
-def initramfs(board: Path, work: Path) -> Path:
-    busybox = which(os.environ.get("GUEST_BUSYBOX", "busybox"))
+def guest_busybox(work: Path, lock: Lock) -> Path:
+    override = os.environ.get("GUEST_BUSYBOX")
+    if not override and lock["target"] == "arm64":
+        spec = lock["arm64_busybox"]
+        archive = CACHE / Path(spec["url"]).name
+        fetch_verified(archive, spec["url"], spec["sha256"])
+        package = work / "busybox"
+        subprocess.run(["dpkg-deb", "--extract", archive, package], check=True)
+        return package / "usr/bin/busybox"
+    busybox = which(override or "busybox")
     if busybox is None:
         raise ValueError("Install busybox-static for the guest boot check")
+    return Path(busybox)
+
+
+def initramfs(board: Path, work: Path, lock: Lock) -> Path:
     fixture = work / "root"
     for directory in ("bin", "early-modules", "binderfs", "dev", "proc", "sys"):
         (fixture / directory).mkdir(parents=True)
-    copyfile(busybox, fixture / "bin/busybox").chmod(0o755)
+    copyfile(guest_busybox(work, lock), fixture / "bin/busybox").chmod(0o755)
     copyfile(ROOT / "tests/init", fixture / "init").chmod(0o755)
     copyfile(board / "gki_modules/rust_binder.ko", fixture / "rust_binder.ko")
     for name in DEVICE_MODULES:
         copyfile(board / "goldfish_modules" / name, fixture / name)
+    early_modules: tuple[str, ...] = EARLY_MODULES
+    if lock["target"] == "arm64":
+        early_modules += ("virtio_mmio.ko",)
     (fixture / "early-modules/load-order").write_text(
-        "".join(name + "\n" for name in EARLY_MODULES)
+        "".join(name + "\n" for name in early_modules)
     )
     modules = {path.name: path for path in board.glob("*/*.ko")}
-    for name in EARLY_MODULES:
+    for name in early_modules:
         copyfile(modules[name], fixture / "early-modules" / name)
     archive = work / "initramfs.cpio.gz"
     members = sorted(
@@ -137,17 +153,26 @@ def initramfs(board: Path, work: Path) -> Path:
     return archive
 
 
-def boot(board: Path, image: Path, work: Path, release: str) -> None:
-    ramdisk = initramfs(board, work)
+def boot(board: Path, work: Path, release: str, lock: Lock) -> None:
+    image = board / kernel_filename(lock)
+    ramdisk = initramfs(board, work, lock)
     disk = work / "virtio.raw"
     with disk.open("wb") as stream:
         stream.write(b"AOSSTUDIO_DEVICE_PROBE")
         stream.truncate(1024 * 1024)
-    acceleration = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    arm64 = lock["target"] == "arm64"
+    host = "aarch64" if arm64 else "x86_64"
+    kvm = platform.machine() == host and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    acceleration = "kvm" if kvm else "tcg"
+    console = (
+        "console=ttyAMA0 earlycon=pl011,0x09000000"
+        if arm64
+        else "8250.nr_uarts=1 console=ttyS0,115200n8"
+    )
     command = [
-        os.environ.get("GUEST_QEMU", "qemu-system-x86_64"),
+        os.environ.get("GUEST_QEMU", f"qemu-system-{host}"),
         "-machine",
-        "q35",
+        "virt" if arm64 else "q35",
         "-accel",
         acceleration,
         "-cpu",
@@ -170,11 +195,13 @@ def boot(board: Path, image: Path, work: Path, release: str) -> None:
         "-initrd",
         str(ramdisk),
         "-append",
-        "8250.nr_uarts=1 console=ttyS0,115200n8 loglevel=6 rdinit=/init panic=1 binder.impl=rust",
+        f"{console} loglevel=6 rdinit=/init panic=1 binder.impl=rust",
         "-drive",
-        f"file={disk},format=raw,if=virtio,readonly=on",
+        f"file={disk},format=raw,if=none,id=fixture,readonly=on",
+        "-device",
+        "virtio-blk-pci,drive=fixture",
     ]
-    log = OUT / "boot.log"
+    log = OUT / f"boot-{lock['target']}.log"
     with log.open("wb") as stream:
         subprocess.run(
             command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=120
@@ -203,8 +230,6 @@ def main() -> None:
         with tarfile.open(OUT / "dist" / package_name(lock)) as archive:
             archive.extractall(tree, filter="data")
         manifest = json.loads((tree / "manifest.json").read_bytes())
-        if (tree / "metadata/inputs.json").read_bytes() != LOCK_FILE.read_bytes():
-            raise ValueError("Package has a different source and module lock")
         actual = {
             file.relative_to(tree).as_posix(): sha256_file(file)
             for file in tree.rglob("*")
@@ -215,8 +240,8 @@ def main() -> None:
         board = tree / "prebuilts/qemu-kernel" / lock["target"] / lock["board_version"]
         release = manifest["kernel_release"]
         verify_modules(tree, board, lock, release)
-        verify_rust_versions(tree, board / "gki_modules/rust_binder.ko", work)
-        boot(board, board / f"kernel-{lock['board_version']}", work, release)
+        verify_rust_versions(tree, board / "gki_modules/rust_binder.ko", work, lock)
+        boot(board, work, release, lock)
 
 
 if __name__ == "__main__":

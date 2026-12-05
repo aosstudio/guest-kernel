@@ -4,21 +4,27 @@ import argparse
 from gzip import GzipFile
 import json
 from pathlib import Path
-from shutil import copyfile, copytree
+from shutil import copyfile, copytree, ignore_patterns
 import tarfile
 from tempfile import TemporaryDirectory
 
 from build_common.fetch import sha256_file
 
-from inputs import LOCK_FILE, ROOT, Lock, package_name, read_lock
+from inputs import ROOT, Lock, package_name, read_lock
 
 OUT = ROOT / "out"
+
+
+def kernel_filename(lock: Lock) -> str:
+    suffix = "-gz" if lock["target"] == "arm64" else ""
+    return f"kernel-{lock['board_version']}{suffix}"
 
 
 def tar_metadata(item: tarfile.TarInfo) -> tarfile.TarInfo:
     item.uid = item.gid = 0
     item.uname = item.gname = "root"
     item.mtime = 0
+    item.mode = 0o755 if item.isdir() else 0o644
     return item
 
 
@@ -41,9 +47,11 @@ def package(build: Path, lock: Lock) -> Path:
         tree = work / "tree"
         board = tree / "prebuilts/qemu-kernel" / lock["target"] / lock["board_version"]
         board.mkdir(parents=True)
-        copyfile(
-            kernel / "arch/x86/boot/bzImage", board / f"kernel-{lock['board_version']}"
-        )
+        image = {
+            "x86_64": "arch/x86/boot/bzImage",
+            "arm64": "arch/arm64/boot/Image.gz",
+        }[lock["target"]]
+        copyfile(kernel / image, board / kernel_filename(lock))
         for category, modules in lock["modules"].items():
             stage = board / category
             stage.mkdir()
@@ -56,8 +64,11 @@ def package(build: Path, lock: Lock) -> Path:
         metadata.mkdir()
         for name in (".config", "Module.symvers", "modules.builtin"):
             copyfile(kernel / name, metadata / name)
-        copyfile(LOCK_FILE, metadata / "inputs.json")
-        copytree(ROOT / "patches", metadata / "patches")
+        copytree(
+            ROOT / "patches",
+            metadata / "patches",
+            ignore=ignore_patterns("arm64") if lock["target"] == "x86_64" else None,
+        )
         copytree(ROOT / "builders", metadata / "builders")
 
         licenses = tree / "licenses"

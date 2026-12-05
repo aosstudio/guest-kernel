@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from build_common.fetch import fetch_verified
 
@@ -37,6 +37,11 @@ class Tool(TypedDict):
     license: str
 
 
+class ModuleDelta(TypedDict):
+    add: list[str]
+    remove: NotRequired[list[str]]
+
+
 class Lock(TypedDict):
     version: str
     source_epoch: int
@@ -46,10 +51,23 @@ class Lock(TypedDict):
     sources: dict[str, Source]
     tools: dict[str, Tool]
     modules: dict[str, list[str]]
+    arm64_modules: dict[str, ModuleDelta]
+    arm64_busybox: Tool
 
 
 def read_lock() -> Lock:
-    return cast(Lock, json.loads(LOCK_FILE.read_bytes()))
+    lock = cast(Lock, json.loads(LOCK_FILE.read_bytes()))
+    target = os.environ.get("GUEST_ARCH", lock["target"])
+    if target not in ("x86_64", "arm64"):
+        raise ValueError(f"Unsupported guest architecture: {target}")
+    lock["target"] = target
+    if target == "arm64":
+        for category, delta in lock["arm64_modules"].items():
+            lock["modules"][category] = sorted(
+                (set(lock["modules"][category]) - set(delta.get("remove", [])))
+                | set(delta["add"])
+            )
+    return lock
 
 
 def package_name(lock: Lock) -> str:
@@ -144,6 +162,7 @@ def main() -> None:
     parser.add_argument("--package-name", action="store_true")
     parser.add_argument("--source-epoch", action="store_true")
     parser.add_argument("--rust-version", action="store_true")
+    parser.add_argument("--target", action="store_true")
     args = parser.parse_args()
     lock = read_lock()
     if args.package_name:
@@ -154,6 +173,9 @@ def main() -> None:
         return
     if args.rust_version:
         print(lock["rust_version"])
+        return
+    if args.target:
+        print(lock["target"])
         return
     sources = lock["sources"]
     with ThreadPoolExecutor(max_workers=3) as pool:
