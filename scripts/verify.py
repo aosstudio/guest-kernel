@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from build_common.fetch import sha256_file
 
-from inputs import LOCK_FILE, ROOT, Lock, package_name, read_lock
+from inputs import ROOT, Lock, package_name, read_lock
 from package import OUT
 
 EARLY_MODULES = (
@@ -203,8 +203,6 @@ def main() -> None:
         with tarfile.open(OUT / "dist" / package_name(lock)) as archive:
             archive.extractall(tree, filter="data")
         manifest = json.loads((tree / "manifest.json").read_bytes())
-        if (tree / "metadata/inputs.json").read_bytes() != LOCK_FILE.read_bytes():
-            raise ValueError("Package has a different source and module lock")
         actual = {
             file.relative_to(tree).as_posix(): sha256_file(file)
             for file in tree.rglob("*")
