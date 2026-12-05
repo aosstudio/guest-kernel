@@ -8,6 +8,7 @@ build=$(mktemp -d "$root/out/build.XXXXXXXX")
 printf 'Work directory: %s\n' "$build"
 python=${PYTHON:-python3}
 jobs=${BUILD_JOBS:-8}
+arch=$("$python" scripts/inputs.py --target)
 mkdir -p "$build/tmp" "$build/kernel"
 export TMPDIR="$build/tmp" LC_ALL=C TZ=UTC
 export KBUILD_BUILD_USER=aosstudio KBUILD_BUILD_HOST=builder
@@ -29,25 +30,42 @@ virtual="$build/source/virtual-device"
 out="$build/kernel"
 patch --batch --forward --fuzz=0 -p1 -d "$source" \
     < patches/gendwarfksyms-skip-files-with-no-exports.patch
+if [[ $arch == arm64 ]]; then
+    patch --batch --forward --fuzz=0 -p1 -d "$source" \
+        < patches/arm64/gunyah-use-smccc-conduit.patch
+fi
 
-kmake=(make --no-print-directory -C "$source" O="$out" ARCH=x86_64 LLVM=-21 LOCALVERSION=-aosstudio
+kmake=(make --no-print-directory -C "$source" O="$out" ARCH="$arch" LLVM=-21 LOCALVERSION=-aosstudio
     "RUSTC=$build/rust/bin/rustc" "HOSTRUSTC=$build/rust/bin/rustc" BINDGEN=/usr/bin/bindgen
     "KCFLAGS=-ffile-prefix-map=$build=/build" "KAFLAGS=-ffile-prefix-map=$build=/build"
     "KRUSTFLAGS=--remap-path-prefix=$build=/build")
 "${kmake[@]}" rustavailable
 "${kmake[@]}" gki_defconfig
-"$source/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" \
-    "$virtual/virtual_device_core.fragment" "$virtual/virtual_device.fragment"
+fragments=("$virtual/virtual_device_core.fragment" "$virtual/virtual_device.fragment")
+image=bzImage
+if [[ $arch == arm64 ]]; then
+    fragments+=("$virtual/aarch64.fragment")
+    image=Image.gz
+fi
+"$source/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" "${fragments[@]}"
 # Keep signature verification and omit the automatically generated key.
 "$source/scripts/config" --file "$out/.config" --set-str MODULE_SIG_KEY "" --disable MODULE_SIG_ALL
+if [[ $arch == arm64 ]]; then
+    "$source/scripts/config" --file "$out/.config" --module TLS
+fi
 "${kmake[@]}" olddefconfig
 for option in RUST=y DEBUG_INFO_BTF=y DEBUG_INFO_BTF_MODULES=y ANDROID_BINDER_IPC_RUST=m MODVERSIONS=y MODULE_SIG=y 'MODULE_SIG_KEY=""'; do
     grep -Fx "CONFIG_$option" "$out/.config"
 done
-grep -Fx '# CONFIG_TLS is not set' "$out/.config"
+if [[ $arch == arm64 ]]; then
+    grep -Fx 'CONFIG_ARM64_4K_PAGES=y' "$out/.config"
+    grep -Fx 'CONFIG_TLS=m' "$out/.config"
+else
+    grep -Fx '# CONFIG_TLS is not set' "$out/.config"
+fi
 grep -Fx '# CONFIG_MODULE_SIG_ALL is not set' "$out/.config"
 
-"${kmake[@]}" -j "$jobs" bzImage modules
+"${kmake[@]}" -j "$jobs" "$image" modules
 
 extensions="$build/extensions"
 mkdir -p "$extensions/goldfish"
