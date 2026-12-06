@@ -13,6 +13,9 @@ defaults:
 jobs:
   build:
     name: Build guest kernel (${{ matrix.guest }})
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +34,9 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+
+      - uses: ./build-common/actions/setup-oras
+        continue-on-error: true
 
       - name: Install kernel build and boot dependencies
         run: |
