@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_revision:
+        description: AOSStudio build revision for the locked guest kernel version
+        required: true
+        type: string
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: nightly-release
+    steps:
+      - name: Validate release revision
+        env:
+          BUILD_REVISION: ${{ inputs.build_revision }}
+        run: '[[ "$BUILD_REVISION" =~ ^[1-9][0-9]*$ ]]'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check both Nightly kernels against the source lock
+        id: metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er '.version' locks/inputs.json)
+          board=$(jq -er '.board_version' locks/inputs.json)
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/locks/inputs.json?ref=latest" | cmp locks/inputs.json -
+          assets=()
+          for guest in x86_64 arm64; do
+            name="aosstudio-guest-kernel-$version-$guest.tar.gz"
+            gh release download latest --pattern "$name" --dir "$RUNNER_TEMP"
+            image="prebuilts/qemu-kernel/$guest/$board/kernel-$board"
+            release="$version-aosstudio"
+            exclude=()
+            if [[ $guest == arm64 ]]; then
+              image+=-gz
+              release="$version-4k-aosstudio"
+            else
+              exclude=(--exclude=arm64)
+            fi
+            tree="$RUNNER_TEMP/$guest"
+            mkdir "$tree"
+            tar -xzf "$RUNNER_TEMP/$name" -C "$tree"
+            jq -e --arg release "$release" --arg image "$image" '
+              .kernel_release == $release and
+              (.files | has($image) and has("licenses/COPYING") and has("licenses/GPL-2.0"))
+            ' "$tree/manifest.json"
+            (
+              cd "$tree"
+              jq -r '.files | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum --check --strict --quiet
+            )
+            diff -r builders "$tree/metadata/builders"
+            diff -r "${exclude[@]}" patches "$tree/metadata/patches"
+            assets+=("$name")
+          done
+          printf '%s\n' 'assets<<EOF' "${assets[@]}" EOF >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish versioned release
+        uses: aosstudio/build-common/actions/publish-versioned@d0fc4e88eeca2369bfb763ca95436d5e2121fc2c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ steps.metadata.outputs.version }}
+          build_revision: ${{ inputs.build_revision }}
+          assets: ${{ steps.metadata.outputs.assets }}
+          notes: >-
+            [Kernel source lock](https://github.com/${{ github.repository }}/blob/v${{ steps.metadata.outputs.version }}-${{ inputs.build_revision }}/locks/inputs.json)
+            · [Build instructions](https://github.com/${{ github.repository }}/blob/v${{ steps.metadata.outputs.version }}-${{ inputs.build_revision }}/docs/build.md)
